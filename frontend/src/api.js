@@ -1,0 +1,3 @@
+const BASE=import.meta.env.VITE_API_URL||'http://localhost:8000';
+async function req(path,options={}){const r=await fetch(BASE+path,{headers:{'Content-Type':'application/json'},...options});if(!r.ok){let e=`HTTP ${r.status}`;try{e=(await r.json()).detail||e}catch{}throw Error(e)}return r.headers.get('content-type')?.includes('text/csv')?r.blob():r.json()}
+export const api={health:()=>req('/api/health'),dashboard:()=>req('/api/dashboard'),records:p=>req('/api/records?'+new URLSearchParams(p||{})),create:x=>req('/api/records',{method:'POST',body:JSON.stringify(x)}),archive:id=>req(`/api/records/${id}/archive`,{method:'POST'}),activity:()=>req('/api/activity'),export:()=>req('/api/reports/export.csv')};
