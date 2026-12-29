@@ -229,3 +229,5 @@ async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)
         return {"created":created,"errors":errors}
     except UnicodeDecodeError:
         raise HTTPException(400, "CSV must be UTF-8 encoded")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
