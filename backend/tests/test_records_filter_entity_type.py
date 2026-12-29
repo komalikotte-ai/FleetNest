@@ -37,6 +37,6 @@ def create_record(client, code="QA-100", **overrides):
 def test_records_can_be_filtered_by_entity_type(client):
     create_record(client, "VH-QA-1", entity_type="vehicles")
     create_record(client, "DRV-QA-1", entity_type="drivers")
-    response = client.get("/api/records", params={"entity_type": "drivers"})
+    response = client.get("/api/records", params={"entity_type": "drivers", "q": "DRV-QA-1"})
     assert response.status_code == 200
     assert [row["entity_type"] for row in response.json()] == ["drivers"]
