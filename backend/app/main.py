@@ -199,6 +199,15 @@ def mark_notification_read(notification_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"success":True}
 
+@app.post("/api/notifications/read-all")
+def mark_all_notifications_read(db: Session = Depends(get_db)):
+    unread = db.scalars(select(Notification).where(Notification.read == False)).all()
+    for notification in unread:
+        notification.read = True
+    db.commit()
+    return {"updated": len(unread)}
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
