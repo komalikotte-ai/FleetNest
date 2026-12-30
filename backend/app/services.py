@@ -38,7 +38,7 @@ def update_record(db: Session, row, payload):
         if value is not None:
             setattr(row, key, value)
     row.version += 1
-    .join(changes)}", row.id)', '.join(changes)}", row.id)
+    audit(db, "updated", f"Updated {row.code}: {", ".join(changes)}", row.id, actor)
     db.commit()
     db.refresh(row)
     return row
