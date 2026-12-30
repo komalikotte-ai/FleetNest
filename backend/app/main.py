@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
 from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority
-from .domain import ENTITY_TYPES, RULES, TRANSITIONS
+from .domain import ENTITY_TYPES, STATUSES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
 
@@ -392,9 +392,21 @@ def list_saved_filters(db: Session = Depends(get_db)):
 
 @app.post("/api/saved-filters", status_code=201)
 def create_saved_filter(payload: SavedFilterCreate, db: Session = Depends(get_db)):
-    if db.scalar(select(SavedFilter).where(SavedFilter.name == payload.name)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(400, "Filter name cannot be blank")
+    if payload.entity_type and payload.entity_type not in ENTITY_TYPES:
+        raise HTTPException(400, f"Unsupported entity type: {payload.entity_type}")
+    if payload.status and payload.status not in STATUSES:
+        raise HTTPException(400, f"Unsupported status: {payload.status}")
+    if db.scalar(select(SavedFilter).where(SavedFilter.name.ilike(name))):
         raise HTTPException(400, "A filter with this name already exists")
-    row = SavedFilter(**payload.model_dump())
+    row = SavedFilter(
+        name=name,
+        entity_type=payload.entity_type,
+        status=payload.status,
+        query=payload.query.strip() if payload.query else None,
+    )
     db.add(row)
     db.commit()
     db.refresh(row)
