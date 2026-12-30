@@ -662,6 +662,27 @@ def trip_pipeline_report(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/fuel-verification")
+def fuel_verification_report(db: Session = Depends(get_db)):
+    """Track recorded, verified, approved, and rejected fuel log records."""
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "fuel_logs"
+    )).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    verified = counts.get("Verified", 0) + counts.get("Approved", 0)
+    pending = counts.get("Recorded", 0) + counts.get("Submitted", 0) + counts.get("In Review", 0)
+    rejected = counts.get("Rejected", 0)
+    return {
+        "total_fuel_logs": len(rows),
+        "verified_or_approved": verified,
+        "pending_verification": pending,
+        "rejected": rejected,
+        "by_status": dict(sorted(counts.items())),
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
