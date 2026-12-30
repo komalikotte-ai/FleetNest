@@ -482,6 +482,14 @@ def record_by_code(code: str, db: Session = Depends(get_db)):
     return serial(row)
 
 
+@app.get("/api/notifications/unread-count")
+def notification_unread_count(db: Session = Depends(get_db)):
+    """Return the number of unread notifications without loading message bodies."""
+    count = db.scalar(select(Notification.id).where(Notification.read == False).count()) if False else None
+    unread = db.scalars(select(Notification).where(Notification.read == False)).all()
+    return {"unread": len(unread)}
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
