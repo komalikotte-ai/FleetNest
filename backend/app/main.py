@@ -111,8 +111,22 @@ def restore_record(record_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/activity")
-def activity(limit:int=Query(50,ge=1,le=200),db:Session=Depends(get_db)):
-    rows=db.scalars(select(Activity).order_by(desc(Activity.created_at)).limit(limit)).all()
+def activity(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    record_id: int | None = None,
+    action: str | None = Query(None, min_length=1, max_length=80),
+    actor: str | None = Query(None, min_length=1, max_length=120),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Activity)
+    if record_id is not None:
+        stmt = stmt.where(Activity.record_id == record_id)
+    if action:
+        stmt = stmt.where(Activity.action == action.strip())
+    if actor:
+        stmt = stmt.where(Activity.actor.ilike(f"%{actor.strip()}%"))
+    rows = db.scalars(stmt.order_by(desc(Activity.created_at), desc(Activity.id)).limit(limit).offset(offset)).all()
     return [{"id":r.id,"record_id":r.record_id,"actor":r.actor,"action":r.action,"details":r.details,"created_at":r.created_at.isoformat()} for r in rows]
 
 def _safe_csv_cell(value):
