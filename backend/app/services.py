@@ -2,33 +2,49 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from datetime import date
 from .models import Record, Activity
-from .domain import validate_entity, validate_transition
+from .domain import validate_entity, validate_transition, validate_priority, STATUSES
 
 def audit(db: Session, action: str, details: str, record_id=None, actor="Demo Operator"):
     db.add(Activity(record_id=record_id, action=action, details=details, actor=actor))
 
 def create_record(db: Session, payload):
     validate_entity(payload.entity_type)
-    if db.scalar(select(Record).where(Record.code == payload.code)):
+    if payload.status not in STATUSES:
+        raise ValueError(f"Unknown status: {payload.status}")
+    validate_priority(payload.priority)
+    if db.scalar(select(Record).where(Record.code.ilike(payload.code))):
         raise ValueError("Reference code already exists")
-    row = Record(**payload.model_dump())
+    values = payload.model_dump()
+    actor = values.pop("actor", "Demo Operator").strip()
+    row = Record(**values)
     db.add(row)
     db.flush()
-    audit(db, "created", f"Created {row.code}: {row.name}", row.id)
+    audit(db, "created", f"Created {row.code}: {row.name}", row.id, actor)
     db.commit()
     db.refresh(row)
     return row
 
 def update_record(db: Session, row, payload):
     changes = payload.model_dump(exclude_unset=True)
+    expected_version = changes.pop("expected_version", None)
+    actor = changes.pop("actor", "Demo Operator").strip()
+    if expected_version is not None and row.version != expected_version:
+        raise ValueError(f"Record version conflict: expected {expected_version}, current version is {row.version}")
+    changes = {key: value for key, value in changes.items()
+               if value is not None and getattr(row, key) != value}
+    if not changes:
+        return row
     requested_status = changes.get("status")
+    requested_priority = changes.get("priority")
+    if requested_priority is not None:
+        validate_priority(requested_priority)
     if requested_status is not None:
         validate_transition(row.status, requested_status)
     for key, value in changes.items():
-        if value is not None:
-            setattr(row, key, value)
+        setattr(row, key, value)
     row.version += 1
-    audit(db, "updated", f"Updated {row.code}: {', '.join(changes)}", row.id)
+    details = "Updated " + row.code + ": " + ", ".join(changes)
+    audit(db, "updated", details, row.id, actor)
     db.commit()
     db.refresh(row)
     return row
