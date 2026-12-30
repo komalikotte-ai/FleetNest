@@ -64,6 +64,20 @@ def add_record(payload: RecordCreate, db: Session=Depends(get_db)):
     try: return serial(create_record(db,payload))
     except ValueError as exc: raise HTTPException(400,str(exc))
 
+@app.post("/api/records/bulk-get")
+def bulk_get_records(record_ids: list[int], db: Session = Depends(get_db)):
+    """Fetch a bounded selection of records in the caller's requested order."""
+    if not record_ids or len(record_ids) > 100:
+        raise HTTPException(400, "Provide between 1 and 100 record IDs")
+    if len(set(record_ids)) != len(record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = {row.id: row for row in db.scalars(select(Record).where(Record.id.in_(record_ids))).all()}
+    missing = [record_id for record_id in record_ids if record_id not in rows]
+    if missing:
+        raise HTTPException(404, {"message": "One or more records were not found", "missing_ids": missing})
+    return [serial(rows[record_id]) for record_id in record_ids]
+
+
 @app.get("/api/records/{record_id}")
 def get_record(record_id:int,db:Session=Depends(get_db)):
     row=db.get(Record,record_id)
