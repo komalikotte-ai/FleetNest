@@ -199,6 +199,29 @@ def mark_notification_read(notification_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"success":True}
 
+@app.get("/api/reports/overdue")
+def overdue_report(
+    entity_type: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Return actionable overdue records, ordered by earliest due date."""
+    stmt = select(Record).where(Record.archived == False)
+    if entity_type:
+        if entity_type not in ENTITY_TYPES:
+            raise HTTPException(400, f"Unsupported entity type: {entity_type}")
+        stmt = stmt.where(Record.entity_type == entity_type)
+    candidates = db.scalars(stmt.order_by(Record.due_date, Record.id)).all()
+    late = [row for row in candidates if overdue(row)]
+    return {
+        "total": len(late),
+        "items": [serial(row) for row in late[offset:offset + limit]],
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
