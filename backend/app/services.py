@@ -21,6 +21,9 @@ def create_record(db: Session, payload):
 
 def update_record(db: Session, row, payload):
     changes = payload.model_dump(exclude_unset=True)
+    requested_status = changes.get("status")
+    if requested_status is not None:
+        validate_transition(row.status, requested_status)
     for key, value in changes.items():
         if value is not None:
             setattr(row, key, value)
