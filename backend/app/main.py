@@ -37,6 +37,17 @@ def serial(row):
 def health():
     return {"status":"ok","service":"fleetnest","version":"1.0.0"}
 
+@app.get("/api/health/ready")
+def readiness(db: Session = Depends(get_db)):
+    """Check that the API process can execute a database query."""
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        db.execute(select(1))
+    except SQLAlchemyError:
+        raise HTTPException(503, "Database is not ready")
+    return {"status": "ready", "service": "fleetnest", "database": "available"}
+
+
 @app.get("/api/meta")
 def meta():
     return {"name":"FleetNest","entities":ENTITY_TYPES,"rules":RULES}
