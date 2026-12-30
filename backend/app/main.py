@@ -470,6 +470,18 @@ def priority_summary(db: Session = Depends(get_db)):
     return {"total": len(rows), "priorities": result}
 
 
+@app.get("/api/records/by-code/{code}")
+def record_by_code(code: str, db: Session = Depends(get_db)):
+    """Find one operational record by its unique reference code."""
+    normalized = code.strip()
+    if not normalized:
+        raise HTTPException(400, "Reference code cannot be blank")
+    row = db.scalar(select(Record).where(Record.code.ilike(normalized)))
+    if not row:
+        raise HTTPException(404, "Record not found")
+    return serial(row)
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
