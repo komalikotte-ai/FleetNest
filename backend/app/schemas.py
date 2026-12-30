@@ -71,3 +71,10 @@ class BulkOwner(BaseModel):
     record_ids: list[int] = Field(min_length=1, max_length=100)
     owner: str = Field(min_length=2, max_length=120)
     actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
+
+
+class BulkComment(BaseModel):
+    record_ids: list[int] = Field(min_length=1, max_length=100)
+    author: str = Field(default="Demo Operator", min_length=2, max_length=120)
+    body: str = Field(min_length=1, max_length=4000)
+
