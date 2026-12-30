@@ -1105,9 +1105,10 @@ async def preview_csv_import(file: UploadFile = File(...), db: Session = Depends
             })
             if payload.entity_type not in ENTITY_TYPES:
                 raise ValueError(f"Unsupported entity type: {payload.entity_type}")
-            if payload.code in seen_codes or db.scalar(select(Record.id).where(Record.code == payload.code)):
+            normalized_code = payload.code.casefold()
+            if normalized_code in seen_codes or db.scalar(select(Record.id).where(Record.code.ilike(payload.code))):
                 raise ValueError("Reference code already exists")
-            seen_codes.add(payload.code)
+            seen_codes.add(normalized_code)
             valid_rows.append({"line": line, **payload.model_dump()})
         except Exception as exc:
             errors.append({"line": line, "error": str(exc)})
