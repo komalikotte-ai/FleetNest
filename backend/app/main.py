@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
 from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner
-from .domain import ENTITY_TYPES, RULES
+from .domain import ENTITY_TYPES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
 
@@ -78,6 +78,19 @@ def edit_record(record_id:int,payload:RecordUpdate,db:Session=Depends(get_db)):
         return serial(update_record(db, row, payload))
     except ValueError as exc:
         raise HTTPException(409, str(exc))
+
+@app.get("/api/records/{record_id}/allowed-transitions")
+def allowed_transitions(record_id: int, db: Session = Depends(get_db)):
+    """Expose valid next statuses so clients can render safe workflow actions."""
+    row = db.get(Record, record_id)
+    if not row:
+        raise HTTPException(404, "Record not found")
+    return {
+        "record_id": row.id,
+        "current_status": row.status,
+        "allowed_transitions": TRANSITIONS.get(row.status, []),
+    }
+
 
 @app.post("/api/records/{record_id}/transition")
 def change_status(record_id:int,payload:Transition,db:Session=Depends(get_db)):
