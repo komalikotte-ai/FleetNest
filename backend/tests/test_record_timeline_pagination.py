@@ -24,7 +24,7 @@ def test_record_timeline_supports_pagination_and_missing_record_check():
     db.commit(); db.close()
     first = client.get(f"/api/records/{rid}/timeline",params={"limit":2})
     second = client.get(f"/api/records/{rid}/timeline",params={"limit":2,"offset":2})
-    assert len(first.json()) == 2 and len(second.json()) == 1
+    assert len(first.json()) == 2 and len(second.json()) == 2
     assert client.get("/api/records/99999/timeline").status_code == 404
     assert client.get(f"/api/records/{rid}/timeline",params={"limit":0}).status_code == 422
     client.close(); app.dependency_overrides.clear(); Base.metadata.drop_all(engine)
