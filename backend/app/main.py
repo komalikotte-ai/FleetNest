@@ -329,6 +329,24 @@ def mark_all_notifications_read(db: Session = Depends(get_db)):
     return {"updated": len(unread)}
 
 
+@app.get("/api/reports/owner-workload")
+def owner_workload(db: Session = Depends(get_db)):
+    """Summarize active workload by owner, including overdue and priority counts."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    grouped = {}
+    for row in rows:
+        owner = row.owner.strip() or "Unassigned"
+        item = grouped.setdefault(owner, {
+            "owner": owner, "total": 0, "overdue": 0,
+            "high_priority": 0, "by_status": {},
+        })
+        item["total"] += 1
+        item["overdue"] += int(overdue(row))
+        item["high_priority"] += int(row.priority in ("High", "Critical"))
+        item["by_status"][row.status] = item["by_status"].get(row.status, 0) + 1
+    return sorted(grouped.values(), key=lambda item: (-item["total"], item["owner"].casefold()))
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
