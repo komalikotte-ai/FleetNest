@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner
 from .domain import ENTITY_TYPES, RULES
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -227,6 +227,34 @@ def bulk_status(payload: BulkStatus, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(409, str(exc))
     return {"updated":len(rows),"status":payload.status}
+
+@app.post("/api/records/bulk-owner")
+def bulk_owner(payload: BulkOwner, db: Session = Depends(get_db)):
+    """Assign one owner to a bounded set of records and audit every change."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    owner = payload.owner.strip()
+    if not owner:
+        raise HTTPException(400, "Owner cannot be blank")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.owner != owner:
+            previous = row.owner
+            row.owner = owner
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id,
+                actor=payload.actor,
+                action="owner_changed",
+                details=f"Owner changed from {previous} to {owner}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "owner": owner}
+
 
 @app.get("/api/saved-filters")
 def list_saved_filters(db: Session = Depends(get_db)):
