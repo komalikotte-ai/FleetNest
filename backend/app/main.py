@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority
 from .domain import ENTITY_TYPES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -63,6 +63,52 @@ def records(entity_type: str|None=None, status: str|None=None, q: str|None=None,
 def add_record(payload: RecordCreate, db: Session=Depends(get_db)):
     try: return serial(create_record(db,payload))
     except ValueError as exc: raise HTTPException(400,str(exc))
+
+@app.patch("/api/records/bulk-due-date")
+def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
+    """Set or clear the due date on selected records and audit actual changes."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.due_date != payload.due_date:
+            previous = row.due_date or "None"
+            row.due_date = payload.due_date
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="due_date_changed",
+                details=f"Due date changed from {previous} to {payload.due_date or 'None'}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
+
+@app.patch("/api/records/bulk-priority")
+def bulk_priority(payload: BulkPriority, db: Session = Depends(get_db)):
+    """Update priority for selected records with validation and audit events."""
+    if payload.priority not in {"Low", "Normal", "High", "Critical"}:
+        raise HTTPException(400, "Priority must be Low, Normal, High, or Critical")
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.priority != payload.priority:
+            previous = row.priority
+            row.priority = payload.priority
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="priority_changed",
+                details=f"Priority changed from {previous} to {payload.priority}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "priority": payload.priority}
 
 @app.get("/api/records/{record_id}")
 def get_record(record_id:int,db:Session=Depends(get_db)):
@@ -533,6 +579,42 @@ def record_completeness(db: Session = Depends(get_db)):
             }.items()
         )),
         "missing": {field: {"count": len(items), "records": items} for field, items in missing.items()},
+    }
+
+
+@app.get("/api/reports/maintenance-schedule")
+def maintenance_schedule(db: Session = Depends(get_db)):
+    """List active work orders grouped by overdue and upcoming due dates."""
+    from datetime import date, timedelta
+
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "workorders"
+    ).order_by(Record.due_date, Record.id)).all()
+    today = date.today()
+    buckets = {"overdue": [], "due_today": [], "due_soon": [], "scheduled_later": [], "unscheduled": []}
+    for row in rows:
+        if not row.due_date:
+            buckets["unscheduled"].append(row)
+            continue
+        try:
+            due = date.fromisoformat(row.due_date)
+        except ValueError:
+            buckets["unscheduled"].append(row)
+            continue
+        if row.status in ("Completed", "Rejected"):
+            buckets["scheduled_later"].append(row)
+        elif due < today:
+            buckets["overdue"].append(row)
+        elif due == today:
+            buckets["due_today"].append(row)
+        elif due <= today + timedelta(days=14):
+            buckets["due_soon"].append(row)
+        else:
+            buckets["scheduled_later"].append(row)
+    return {
+        "total_workorders": len(rows),
+        "counts": {key: len(value) for key, value in buckets.items()},
+        "items": {key: [serial(row) for row in value] for key, value in buckets.items()},
     }
 
 
