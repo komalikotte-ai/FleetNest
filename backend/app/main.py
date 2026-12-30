@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate
 from .domain import ENTITY_TYPES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -264,6 +264,29 @@ def bulk_status(payload: BulkStatus, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(409, str(exc))
     return {"updated":len(rows),"status":payload.status}
+
+@app.patch("/api/records/bulk-due-date")
+def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
+    """Set or clear the due date on selected records and audit actual changes."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.due_date != payload.due_date:
+            previous = row.due_date or "None"
+            row.due_date = payload.due_date
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="due_date_changed",
+                details=f"Due date changed from {previous} to {payload.due_date or 'None'}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
+
 
 @app.post("/api/records/bulk-owner")
 def bulk_owner(payload: BulkOwner, db: Session = Depends(get_db)):
