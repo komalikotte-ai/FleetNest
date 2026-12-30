@@ -450,6 +450,38 @@ def list_saved_filters(db: Session = Depends(get_db)):
     rows = db.scalars(select(SavedFilter).order_by(SavedFilter.name)).all()
     return [{"id":x.id,"name":x.name,"entity_type":x.entity_type,"status":x.status,"query":x.query} for x in rows]
 
+@app.get("/api/saved-filters/{filter_id}/records")
+def apply_saved_filter(
+    filter_id: int,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Apply a saved filter and return its matching active records."""
+    saved = db.get(SavedFilter, filter_id)
+    if not saved:
+        raise HTTPException(404, "Saved filter not found")
+    stmt = select(Record).where(Record.archived == False)
+    if saved.entity_type:
+        stmt = stmt.where(Record.entity_type == saved.entity_type)
+    if saved.status:
+        stmt = stmt.where(Record.status == saved.status)
+    if saved.query:
+        term = f"%{saved.query.strip()}%"
+        stmt = stmt.where(or_(
+            Record.name.ilike(term), Record.code.ilike(term),
+            Record.owner.ilike(term), Record.description.ilike(term),
+        ))
+    rows = db.scalars(stmt.order_by(desc(Record.updated_at), desc(Record.id)).limit(limit).offset(offset)).all()
+    return {
+        "filter": {"id": saved.id, "name": saved.name},
+        "count": len(rows),
+        "limit": limit,
+        "offset": offset,
+        "records": [serial(row) for row in rows],
+    }
+
+
 @app.post("/api/saved-filters", status_code=201)
 def create_saved_filter(payload: SavedFilterCreate, db: Session = Depends(get_db)):
     name = payload.name.strip()
