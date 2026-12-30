@@ -651,6 +651,25 @@ def overdue_report(
     }
 
 
+@app.post("/api/notifications/bulk-read")
+def bulk_mark_notifications_read(notification_ids: list[int], db: Session = Depends(get_db)):
+    """Mark a selected set of notifications read without changing already-read rows."""
+    if not notification_ids or len(notification_ids) > 100:
+        raise HTTPException(400, "Provide between 1 and 100 notification IDs")
+    if len(set(notification_ids)) != len(notification_ids):
+        raise HTTPException(400, "Duplicate notification IDs are not allowed")
+    rows = [db.get(Notification, notification_id) for notification_id in notification_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more notifications were not found")
+    changed = 0
+    for row in rows:
+        if not row.read:
+            row.read = True
+            changed += 1
+    db.commit()
+    return {"updated": changed, "already_read": len(rows) - changed}
+
+
 @app.post("/api/notifications/read-all")
 def mark_all_notifications_read(db: Session = Depends(get_db)):
     unread = db.scalars(select(Notification).where(Notification.read == False)).all()
