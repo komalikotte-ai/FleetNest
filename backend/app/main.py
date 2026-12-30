@@ -137,6 +137,30 @@ def get_record(record_id:int,db:Session=Depends(get_db)):
     if not row: raise HTTPException(404,"Record not found")
     return serial(row)
 
+@app.patch("/api/records/bulk-due-date")
+def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
+    """Set or clear the due date on selected records and audit actual changes."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.due_date != payload.due_date:
+            previous = row.due_date or "None"
+            row.due_date = payload.due_date
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="due_date_changed",
+                details=f"Due date changed from {previous} to {payload.due_date or 'None'}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
+
+
+
 @app.patch("/api/records/{record_id}")
 def edit_record(record_id:int,payload:RecordUpdate,db:Session=Depends(get_db)):
     row=db.get(Record,record_id)
