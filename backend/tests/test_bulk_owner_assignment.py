@@ -107,5 +107,5 @@ def test_bulk_owner_rejects_blank_owner():
         "record_ids": [row["id"]], "owner": "   "
     })
 
-    assert response.status_code == 422
+    assert response.status_code == 400
     cleanup(client, engine)
