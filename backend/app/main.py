@@ -584,6 +584,42 @@ def record_completeness(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/maintenance-schedule")
+def maintenance_schedule(db: Session = Depends(get_db)):
+    """List active work orders grouped by overdue and upcoming due dates."""
+    from datetime import date, timedelta
+
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "workorders"
+    ).order_by(Record.due_date, Record.id)).all()
+    today = date.today()
+    buckets = {"overdue": [], "due_today": [], "due_soon": [], "scheduled_later": [], "unscheduled": []}
+    for row in rows:
+        if not row.due_date:
+            buckets["unscheduled"].append(row)
+            continue
+        try:
+            due = date.fromisoformat(row.due_date)
+        except ValueError:
+            buckets["unscheduled"].append(row)
+            continue
+        if row.status in ("Completed", "Rejected"):
+            buckets["scheduled_later"].append(row)
+        elif due < today:
+            buckets["overdue"].append(row)
+        elif due == today:
+            buckets["due_today"].append(row)
+        elif due <= today + timedelta(days=14):
+            buckets["due_soon"].append(row)
+        else:
+            buckets["scheduled_later"].append(row)
+    return {
+        "total_workorders": len(rows),
+        "counts": {key: len(value) for key, value in buckets.items()},
+        "items": {key: [serial(row) for row in value] for key, value in buckets.items()},
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
