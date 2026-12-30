@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority, RecordDuplicate
 from .domain import ENTITY_TYPES, STATUSES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -92,6 +92,39 @@ def edit_record(record_id:int,payload:RecordUpdate,db:Session=Depends(get_db)):
         return serial(update_record(db, row, payload))
     except ValueError as exc:
         raise HTTPException(409, str(exc))
+
+@app.post("/api/records/{record_id}/duplicate", status_code=201)
+def duplicate_record(record_id: int, payload: RecordDuplicate, db: Session = Depends(get_db)):
+    """Create a new draft record from an existing record without copying its lifecycle state."""
+    source = db.get(Record, record_id)
+    if not source:
+        raise HTTPException(404, "Source record not found")
+    code = payload.new_code.strip()
+    if db.scalar(select(Record.id).where(Record.code == code)):
+        raise HTTPException(409, "Reference code already exists")
+    duplicate = Record(
+        entity_type=source.entity_type,
+        code=code,
+        name=(payload.new_name or source.name).strip(),
+        category=source.category,
+        owner="Unassigned",
+        status="Open",
+        priority=source.priority,
+        description=source.description,
+        due_date=None,
+        archived=False,
+        version=1,
+    )
+    db.add(duplicate)
+    db.flush()
+    db.add(Activity(
+        record_id=duplicate.id, actor=payload.actor, action="duplicated",
+        details=f"Created from record {source.code}",
+    ))
+    db.commit()
+    db.refresh(duplicate)
+    return serial(duplicate)
+
 
 @app.get("/api/records/{record_id}/allowed-transitions")
 def allowed_transitions(record_id: int, db: Session = Depends(get_db)):
