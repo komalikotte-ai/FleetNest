@@ -140,8 +140,19 @@ def _safe_csv_cell(value):
 
 
 @app.get("/api/reports/export.csv")
-def export_csv(db:Session=Depends(get_db)):
-    rows=db.scalars(select(Record).where(Record.archived==False).order_by(Record.id)).all()
+def export_csv(
+    entity_type: str | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    stmt = select(Record).where(Record.archived == False)
+    if entity_type:
+        if entity_type not in ENTITY_TYPES:
+            raise HTTPException(400, f"Unsupported entity type: {entity_type}")
+        stmt = stmt.where(Record.entity_type == entity_type)
+    if status:
+        stmt = stmt.where(Record.status == status)
+    rows = db.scalars(stmt.order_by(Record.id)).all()
     out=io.StringIO(); writer=csv.writer(out)
     writer.writerow(["id","entity_type","code","name","category","owner","status","priority","due_date","description"])
     for r in rows:
