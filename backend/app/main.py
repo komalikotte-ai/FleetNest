@@ -95,6 +95,21 @@ def archive(record_id:int,db:Session=Depends(get_db)):
     db.commit()
     return {"success":True,"id":record_id}
 
+@app.post("/api/records/{record_id}/restore")
+def restore_record(record_id: int, db: Session = Depends(get_db)):
+    row = db.get(Record, record_id)
+    if not row:
+        raise HTTPException(404, "Record not found")
+    if not row.archived:
+        raise HTTPException(409, "Record is not archived")
+    row.archived = False
+    row.version += 1
+    db.add(Activity(record_id=row.id, action="restored", details=f"Restored {row.code}"))
+    db.commit()
+    db.refresh(row)
+    return {"success": True, "id": row.id, "archived": row.archived, "version": row.version}
+
+
 @app.get("/api/activity")
 def activity(limit:int=Query(50,ge=1,le=200),db:Session=Depends(get_db)):
     rows=db.scalars(select(Activity).order_by(desc(Activity.created_at)).limit(limit)).all()
