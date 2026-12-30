@@ -2,13 +2,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from datetime import date
 from .models import Record, Activity
-from .domain import validate_entity, validate_transition
+from .domain import validate_entity, validate_transition, validate_priority, STATUSES
 
 def audit(db: Session, action: str, details: str, record_id=None, actor="Demo Operator"):
     db.add(Activity(record_id=record_id, action=action, details=details, actor=actor))
 
 def create_record(db: Session, payload):
     validate_entity(payload.entity_type)
+    if payload.status not in STATUSES:
+        raise ValueError(f"Unknown status: {payload.status}")
+    validate_priority(payload.priority)
     if db.scalar(select(Record).where(Record.code == payload.code)):
         raise ValueError("Reference code already exists")
     row = Record(**payload.model_dump())
@@ -22,6 +25,9 @@ def create_record(db: Session, payload):
 def update_record(db: Session, row, payload):
     changes = payload.model_dump(exclude_unset=True)
     requested_status = changes.get("status")
+    requested_priority = changes.get("priority")
+    if requested_priority is not None:
+        validate_priority(requested_priority)
     if requested_status is not None:
         validate_transition(row.status, requested_status)
     for key, value in changes.items():
