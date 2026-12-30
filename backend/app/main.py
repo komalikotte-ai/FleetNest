@@ -1,5 +1,5 @@
 import csv, io
-from datetime import datetime, time
+from datetime import date, datetime, time
 from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
