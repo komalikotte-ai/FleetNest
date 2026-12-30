@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment
 from .domain import ENTITY_TYPES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -191,6 +191,30 @@ def export_csv(
             [r.entity_type,r.code,r.name,r.category,r.owner,r.status,r.priority,r.due_date,r.description]])
     out.seek(0)
     return StreamingResponse(iter([out.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=fleetnest-report.csv"})
+
+
+@app.post("/api/records/bulk-comments", status_code=201)
+def bulk_comments(payload: BulkComment, db: Session = Depends(get_db)):
+    """Add the same operational note to a bounded set of records."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    body = payload.body.strip()
+    if not body:
+        raise HTTPException(400, "Comment cannot be blank")
+    created = []
+    for row in rows:
+        comment = Comment(record_id=row.id, author=payload.author, body=body)
+        db.add(comment)
+        db.add(Activity(
+            record_id=row.id, actor=payload.author,
+            action="commented", details="Added a bulk operational comment",
+        ))
+        created.append(row.id)
+    db.commit()
+    return {"created": len(created), "record_ids": created}
 
 
 @app.get("/api/records/{record_id}/comments")
