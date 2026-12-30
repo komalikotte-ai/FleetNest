@@ -280,6 +280,8 @@ def activity(
     record_id: int | None = None,
     action: str | None = Query(None, min_length=1, max_length=80),
     actor: str | None = Query(None, min_length=1, max_length=120),
+    created_after: date | None = None,
+    created_before: date | None = None,
     db: Session = Depends(get_db),
 ):
     stmt = select(Activity)
@@ -289,6 +291,12 @@ def activity(
         stmt = stmt.where(Activity.action == action.strip())
     if actor:
         stmt = stmt.where(Activity.actor.ilike(f"%{actor.strip()}%"))
+    if created_after and created_before and created_after > created_before:
+        raise HTTPException(400, "created_after cannot be later than created_before")
+    if created_after:
+        stmt = stmt.where(Activity.created_at >= datetime.combine(created_after, time.min))
+    if created_before:
+        stmt = stmt.where(Activity.created_at <= datetime.combine(created_before, time.max))
     rows = db.scalars(stmt.order_by(desc(Activity.created_at), desc(Activity.id)).limit(limit).offset(offset)).all()
     return [{"id":r.id,"record_id":r.record_id,"actor":r.actor,"action":r.action,"details":r.details,"created_at":r.created_at.isoformat()} for r in rows]
 
