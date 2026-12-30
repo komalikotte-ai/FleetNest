@@ -17,6 +17,7 @@ def validate_due_date(value: Optional[str]) -> Optional[str]:
 
 
 class RecordCreate(BaseModel):
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
     entity_type: str = Field(min_length=2, max_length=40)
     code: str = Field(min_length=2, max_length=40)
     name: str = Field(min_length=2, max_length=180)
@@ -29,8 +30,15 @@ class RecordCreate(BaseModel):
 
     _validate_due_date = field_validator("due_date")(validate_due_date)
 
+    @field_validator("entity_type", "code", "name", "category", "owner", "status", "priority", "description", mode="before")
+    @classmethod
+    def trim_record_strings(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class RecordUpdate(BaseModel):
+    expected_version: Optional[int] = Field(default=None, ge=1)
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
     name: Optional[str] = Field(default=None, min_length=2, max_length=180)
     category: Optional[str] = None
     owner: Optional[str] = None
@@ -77,4 +85,27 @@ class BulkComment(BaseModel):
     record_ids: list[int] = Field(min_length=1, max_length=100)
     author: str = Field(default="Demo Operator", min_length=2, max_length=120)
     body: str = Field(min_length=1, max_length=4000)
+
+
+
+class BulkDueDate(BaseModel):
+    record_ids: list[int] = Field(min_length=1, max_length=100)
+    due_date: Optional[str] = None
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
+
+    _validate_due_date = field_validator("due_date")(validate_due_date)
+
+
+
+class BulkPriority(BaseModel):
+    record_ids: list[int] = Field(min_length=1, max_length=100)
+    priority: str = Field(min_length=1, max_length=20)
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
+
+
+
+class RecordDuplicate(BaseModel):
+    new_code: str = Field(min_length=2, max_length=40)
+    new_name: Optional[str] = Field(default=None, min_length=2, max_length=180)
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
 
