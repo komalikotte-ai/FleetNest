@@ -342,6 +342,50 @@ def mark_all_notifications_read(db: Session = Depends(get_db)):
     return {"updated": len(unread)}
 
 
+@app.get("/api/reports/aging")
+def record_aging_report(entity_type: str | None = None, db: Session = Depends(get_db)):
+    """Group active operational records into actionable due-date aging buckets."""
+    from datetime import date, timedelta
+
+    stmt = select(Record).where(Record.archived == False)
+    if entity_type:
+        if entity_type not in ENTITY_TYPES:
+            raise HTTPException(400, f"Unsupported entity type: {entity_type}")
+        stmt = stmt.where(Record.entity_type == entity_type)
+    rows = db.scalars(stmt.order_by(Record.due_date, Record.id)).all()
+    today = date.today()
+    buckets = {
+        "overdue": [], "due_today": [], "due_within_7_days": [],
+        "due_within_30_days": [], "due_later": [], "no_due_date": [],
+    }
+    for row in rows:
+        if not row.due_date:
+            buckets["no_due_date"].append(row)
+            continue
+        try:
+            due = date.fromisoformat(row.due_date)
+        except ValueError:
+            buckets["no_due_date"].append(row)
+            continue
+        if row.status in ("Approved", "Completed", "Rejected"):
+            buckets["due_later"].append(row)
+        elif due < today:
+            buckets["overdue"].append(row)
+        elif due == today:
+            buckets["due_today"].append(row)
+        elif due <= today + timedelta(days=7):
+            buckets["due_within_7_days"].append(row)
+        elif due <= today + timedelta(days=30):
+            buckets["due_within_30_days"].append(row)
+        else:
+            buckets["due_later"].append(row)
+    return {
+        "total": len(rows),
+        "counts": {key: len(value) for key, value in buckets.items()},
+        "items": {key: [serial(row) for row in value] for key, value in buckets.items()},
+    }
+
+
 @app.get("/api/reports/owner-workload")
 def owner_workload(db: Session = Depends(get_db)):
     """Summarize active workload by owner, including overdue and priority counts."""
