@@ -49,3 +49,46 @@ def test_invalid_status_transition_is_rejected():
     result=client.post(f"/api/records/{row['id']}/transition",json={"status":"Approved"})
     assert result.status_code==409
     client.close(); app.dependency_overrides.clear(); Base.metadata.drop_all(engine)
+
+
+def test_overdue_report_filters_and_paginates():
+    from datetime import date, timedelta
+    client, engine = setup_client()
+    past = (date.today() - timedelta(days=3)).isoformat()
+    future = (date.today() + timedelta(days=3)).isoformat()
+    first = client.post("/api/records", json={
+        "entity_type": "vehicles", "code": "LATE-1", "name": "Overdue vehicle",
+        "due_date": past,
+    })
+    second = client.post("/api/records", json={
+        "entity_type": "drivers", "code": "LATE-2", "name": "Overdue driver",
+        "due_date": past,
+    })
+    client.post("/api/records", json={
+        "entity_type": "vehicles", "code": "FUTURE-1", "name": "Future vehicle",
+        "due_date": future,
+    })
+    client.post("/api/records", json={
+        "entity_type": "vehicles", "code": "DONE-1", "name": "Completed vehicle",
+        "status": "Completed", "due_date": past,
+    })
+    assert first.status_code == second.status_code == 201
+
+    all_late = client.get("/api/reports/overdue")
+    assert all_late.status_code == 200
+    assert all_late.json()["total"] == 2
+    assert {x["code"] for x in all_late.json()["items"]} == {"LATE-1", "LATE-2"}
+
+    filtered = client.get("/api/reports/overdue", params={"entity_type": "vehicles"})
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["code"] == "LATE-1"
+
+    page = client.get("/api/reports/overdue", params={"limit": 1, "offset": 1})
+    assert page.json()["total"] == 2
+    assert len(page.json()["items"]) == 1
+
+    invalid = client.get("/api/reports/overdue", params={"entity_type": "planes"})
+    assert invalid.status_code == 400
+    client.close()
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
