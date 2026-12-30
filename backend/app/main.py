@@ -507,6 +507,35 @@ def owner_performance(db: Session = Depends(get_db)):
     return sorted(grouped.values(), key=lambda item: (-item["overdue"], -item["active"], item["owner"].casefold()))
 
 
+@app.get("/api/reports/completeness")
+def record_completeness(db: Session = Depends(get_db)):
+    """Identify active records missing operational fields needed for follow-up."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    fields = ("category", "owner", "description", "due_date")
+    missing = {field: [] for field in fields}
+    for row in rows:
+        values = {
+            "category": row.category,
+            "owner": row.owner,
+            "description": row.description,
+            "due_date": row.due_date,
+        }
+        for field, value in values.items():
+            if value is None or not str(value).strip() or (field == "owner" and value == "Unassigned"):
+                missing[field].append({"id": row.id, "code": row.code, "entity_type": row.entity_type})
+    return {
+        "total_records": len(rows),
+        "complete_records": sum(1 for row in rows if all(
+            value is not None and str(value).strip() and not (field == "owner" and value == "Unassigned")
+            for field, value in {
+                "category": row.category, "owner": row.owner,
+                "description": row.description, "due_date": row.due_date,
+            }.items()
+        )),
+        "missing": {field: {"count": len(items), "records": items} for field, items in missing.items()},
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
