@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
 from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority, RecordDuplicate
-from .domain import ENTITY_TYPES, STATUSES, RULES, TRANSITIONS
+from .domain import ENTITY_TYPES, STATUSES, PRIORITIES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
 
@@ -50,7 +50,13 @@ def readiness(db: Session = Depends(get_db)):
 
 @app.get("/api/meta")
 def meta():
-    return {"name":"FleetNest","entities":ENTITY_TYPES,"rules":RULES}
+    return {
+        "name": "FleetNest",
+        "entities": ENTITY_TYPES,
+        "statuses": STATUSES,
+        "priorities": PRIORITIES,
+        "rules": RULES,
+    }
 
 @app.get("/api/dashboard")
 def dashboard(db: Session = Depends(get_db)):
