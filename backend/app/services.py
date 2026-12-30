@@ -14,10 +14,12 @@ def create_record(db: Session, payload):
     validate_priority(payload.priority)
     if db.scalar(select(Record).where(Record.code.ilike(payload.code))):
         raise ValueError("Reference code already exists")
-    row = Record(**payload.model_dump())
+    values = payload.model_dump()
+    actor = values.pop("actor", "Demo Operator").strip()
+    row = Record(**values)
     db.add(row)
     db.flush()
-    audit(db, "created", f"Created {row.code}: {row.name}", row.id)
+    audit(db, "created", f"Created {row.code}: {row.name}", row.id, actor)
     db.commit()
     db.refresh(row)
     return row
