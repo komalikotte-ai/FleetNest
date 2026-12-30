@@ -428,6 +428,23 @@ def owner_workload(db: Session = Depends(get_db)):
     return sorted(grouped.values(), key=lambda item: (-item["total"], item["owner"].casefold()))
 
 
+@app.get("/api/reports/status-summary")
+def status_summary(db: Session = Depends(get_db)):
+    """Return active record counts and percentages grouped by workflow status."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    total = len(rows)
+    return {
+        "total": total,
+        "statuses": [
+            {"status": status, "count": count, "percentage": round(count * 100 / total, 2) if total else 0.0}
+            for status, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        ],
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
