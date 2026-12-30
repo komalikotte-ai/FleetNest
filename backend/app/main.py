@@ -268,15 +268,25 @@ def _safe_csv_cell(value):
 def export_csv(
     entity_type: str | None = None,
     status: str | None = None,
+    q: str | None = None,
+    include_archived: bool = False,
     db: Session = Depends(get_db),
 ):
-    stmt = select(Record).where(Record.archived == False)
+    stmt = select(Record)
+    if not include_archived:
+        stmt = stmt.where(Record.archived == False)
     if entity_type:
         if entity_type not in ENTITY_TYPES:
             raise HTTPException(400, f"Unsupported entity type: {entity_type}")
         stmt = stmt.where(Record.entity_type == entity_type)
     if status:
         stmt = stmt.where(Record.status == status)
+    if q:
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(
+            Record.name.ilike(term), Record.code.ilike(term),
+            Record.owner.ilike(term), Record.description.ilike(term),
+        ))
     rows = db.scalars(stmt.order_by(Record.id)).all()
     out=io.StringIO(); writer=csv.writer(out)
     writer.writerow(["id","entity_type","code","name","category","owner","status","priority","due_date","description"])
