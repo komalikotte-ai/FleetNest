@@ -24,6 +24,9 @@ def create_record(db: Session, payload):
 
 def update_record(db: Session, row, payload):
     changes = payload.model_dump(exclude_unset=True)
+    expected_version = changes.pop("expected_version", None)
+    if expected_version is not None and row.version != expected_version:
+        raise ValueError(f"Record version conflict: expected {expected_version}, current version is {row.version}")
     requested_status = changes.get("status")
     requested_priority = changes.get("priority")
     if requested_priority is not None:
