@@ -264,6 +264,8 @@ async def preview_csv_import(file: UploadFile = File(...), db: Session = Depends
                 key: (item.get(key) if item.get(key) not in (None, "") else default)
                 for key, default in defaults.items()
             })
+            if payload.entity_type not in ENTITY_TYPES:
+                raise ValueError(f"Unsupported entity type: {payload.entity_type}")
             if payload.code in seen_codes or db.scalar(select(Record.id).where(Record.code == payload.code)):
                 raise ValueError("Reference code already exists")
             seen_codes.add(payload.code)
