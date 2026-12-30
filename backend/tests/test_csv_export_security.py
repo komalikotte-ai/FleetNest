@@ -42,7 +42,7 @@ def test_csv_export_prefixes_formula_like_text():
         exported = client.get("/api/reports/export.csv")
         assert exported.status_code == 200
         assert "'=HYPERLINK(" in exported.text
-        assert "'  @SUM(1,1)" in exported.text
+        assert "'@SUM(1,1)" in exported.text
         assert "'+cmd|" in exported.text
     finally:
         client.close()
