@@ -1,4 +1,5 @@
 ENTITY_TYPES = ["vehicles", "drivers", "trips", "workorders", "fuel_logs"]
+PRIORITIES = ["Low", "Normal", "High", "Critical"]
 STATUSES = ["Open","Submitted","In Review","In Progress","Scheduled","Approved","Completed","Rejected","Blocked","On Hold","Available","In Service","Active","On Leave","Planned","In Transit","Recorded","Verified"]
 RULES = ["A vehicle under maintenance cannot be dispatched.", "Unavailable drivers cannot be assigned to new trips.", "A trip needs a driver, vehicle and destination before dispatch.", "Completed work orders remain available as service history."]
 TRANSITIONS = {
@@ -26,3 +27,8 @@ def validate_transition(current, target):
         raise ValueError(f"Unknown status: {target}")
     if target != current and target not in TRANSITIONS.get(current, []):
         raise ValueError(f"Invalid status transition: {current} -> {target}")
+
+
+def validate_priority(value):
+    if value not in PRIORITIES:
+        raise ValueError(f"Unknown priority: {value}")
