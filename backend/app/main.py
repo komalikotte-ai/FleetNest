@@ -620,6 +620,25 @@ def maintenance_schedule(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/driver-availability")
+def driver_availability_report(db: Session = Depends(get_db)):
+    """Summarize driver records by availability status."""
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "drivers"
+    )).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    unavailable_statuses = {"On Leave", "On Hold", "Blocked", "In Service"}
+    unavailable = sum(count for status, count in counts.items() if status in unavailable_statuses)
+    return {
+        "total_drivers": len(rows),
+        "available": counts.get("Available", 0) + counts.get("Active", 0),
+        "unavailable": unavailable,
+        "by_status": dict(sorted(counts.items())),
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
