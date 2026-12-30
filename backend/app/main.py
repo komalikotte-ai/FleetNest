@@ -12,6 +12,8 @@ from .domain import ENTITY_TYPES, STATUSES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
 
+MAX_CSV_IMPORT_ROWS = 5000
+
 app = FastAPI(title="FleetNest API", version="1.0.0", description="Fleet, dispatch, driver, maintenance and operating-cost management.")
 app.add_middleware(
     CORSMiddleware,
@@ -1034,11 +1036,15 @@ async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)
     try:
         text = raw.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
+        fieldnames = reader.fieldnames
+        import_rows = list(reader)
+        if len(import_rows) > MAX_CSV_IMPORT_ROWS:
+            raise HTTPException(413, f"CSV cannot contain more than {MAX_CSV_IMPORT_ROWS} data rows")
         required = {"entity_type","code","name"}
-        if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+        if not fieldnames or not required.issubset(set(fieldnames)):
             raise ValueError("CSV must contain entity_type, code and name columns")
         created, errors = 0, []
-        for line, item in enumerate(reader, start=2):
+        for line, item in enumerate(import_rows, start=2):
             try:
                 payload = RecordCreate(**{key:item.get(key) or default for key,default in {
                     "entity_type":"","code":"","name":"","category":"General","owner":"Unassigned",
@@ -1063,10 +1069,14 @@ async def preview_csv_import(file: UploadFile = File(...), db: Session = Depends
         raise HTTPException(413, "CSV file must be 2 MB or smaller")
     try:
         reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+        fieldnames = reader.fieldnames
+        preview_rows = list(reader)
+        if len(preview_rows) > MAX_CSV_IMPORT_ROWS:
+            raise HTTPException(413, f"CSV cannot contain more than {MAX_CSV_IMPORT_ROWS} data rows")
     except UnicodeDecodeError:
         raise HTTPException(400, "CSV must be UTF-8 encoded")
     required = {"entity_type", "code", "name"}
-    if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+    if not fieldnames or not required.issubset(set(fieldnames)):
         raise HTTPException(400, "CSV must contain entity_type, code and name columns")
 
     seen_codes = set()
@@ -1076,7 +1086,7 @@ async def preview_csv_import(file: UploadFile = File(...), db: Session = Depends
         "owner": "Unassigned", "status": "Open", "priority": "Normal",
         "description": "", "due_date": None,
     }
-    for line, item in enumerate(reader, start=2):
+    for line, item in enumerate(preview_rows, start=2):
         try:
             payload = RecordCreate(**{
                 key: (item.get(key) if item.get(key) not in (None, "") else default)
