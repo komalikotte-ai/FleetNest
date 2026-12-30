@@ -445,6 +445,31 @@ def status_summary(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/priority-summary")
+def priority_summary(db: Session = Depends(get_db)):
+    """Summarize active workload and overdue exposure by priority."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    priorities = ("Critical", "High", "Normal", "Low")
+    result = []
+    for priority in priorities:
+        selected = [row for row in rows if row.priority == priority]
+        result.append({
+            "priority": priority,
+            "total": len(selected),
+            "overdue": sum(1 for row in selected if overdue(row)),
+            "completed": sum(1 for row in selected if row.status == "Completed"),
+        })
+    unknown = sorted({row.priority for row in rows} - set(priorities))
+    for priority in unknown:
+        selected = [row for row in rows if row.priority == priority]
+        result.append({
+            "priority": priority, "total": len(selected),
+            "overdue": sum(1 for row in selected if overdue(row)),
+            "completed": sum(1 for row in selected if row.status == "Completed"),
+        })
+    return {"total": len(rows), "priorities": result}
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
