@@ -87,3 +87,10 @@ class BulkDueDate(BaseModel):
 
     _validate_due_date = field_validator("due_date")(validate_due_date)
 
+
+
+class BulkPriority(BaseModel):
+    record_ids: list[int] = Field(min_length=1, max_length=100)
+    priority: str = Field(min_length=1, max_length=20)
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
+
