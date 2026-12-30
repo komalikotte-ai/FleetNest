@@ -85,6 +85,52 @@ def bulk_get_records(record_ids: list[int], db: Session = Depends(get_db)):
     return [serial(rows[record_id]) for record_id in record_ids]
 
 
+@app.patch("/api/records/bulk-due-date")
+def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
+    """Set or clear the due date on selected records and audit actual changes."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.due_date != payload.due_date:
+            previous = row.due_date or "None"
+            row.due_date = payload.due_date
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="due_date_changed",
+                details=f"Due date changed from {previous} to {payload.due_date or 'None'}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
+
+@app.patch("/api/records/bulk-priority")
+def bulk_priority(payload: BulkPriority, db: Session = Depends(get_db)):
+    """Update priority for selected records with validation and audit events."""
+    if payload.priority not in {"Low", "Normal", "High", "Critical"}:
+        raise HTTPException(400, "Priority must be Low, Normal, High, or Critical")
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.priority != payload.priority:
+            previous = row.priority
+            row.priority = payload.priority
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="priority_changed",
+                details=f"Priority changed from {previous} to {payload.priority}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "priority": payload.priority}
+
 @app.get("/api/records/{record_id}")
 def get_record(record_id:int,db:Session=Depends(get_db)):
     row=db.get(Record,record_id)
@@ -350,54 +396,6 @@ def bulk_status(payload: BulkStatus, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(409, str(exc))
     return {"updated":len(rows),"status":payload.status}
-
-@app.patch("/api/records/bulk-due-date")
-def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
-    """Set or clear the due date on selected records and audit actual changes."""
-    if len(set(payload.record_ids)) != len(payload.record_ids):
-        raise HTTPException(400, "Duplicate record IDs are not allowed")
-    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
-    if any(row is None for row in rows):
-        raise HTTPException(404, "One or more records were not found")
-    changed = 0
-    for row in rows:
-        if row.due_date != payload.due_date:
-            previous = row.due_date or "None"
-            row.due_date = payload.due_date
-            row.version += 1
-            db.add(Activity(
-                record_id=row.id, actor=payload.actor, action="due_date_changed",
-                details=f"Due date changed from {previous} to {payload.due_date or 'None'}",
-            ))
-            changed += 1
-    db.commit()
-    return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
-
-
-@app.patch("/api/records/bulk-priority")
-def bulk_priority(payload: BulkPriority, db: Session = Depends(get_db)):
-    """Update priority for selected records with validation and audit events."""
-    if payload.priority not in {"Low", "Normal", "High", "Critical"}:
-        raise HTTPException(400, "Priority must be Low, Normal, High, or Critical")
-    if len(set(payload.record_ids)) != len(payload.record_ids):
-        raise HTTPException(400, "Duplicate record IDs are not allowed")
-    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
-    if any(row is None for row in rows):
-        raise HTTPException(404, "One or more records were not found")
-    changed = 0
-    for row in rows:
-        if row.priority != payload.priority:
-            previous = row.priority
-            row.priority = payload.priority
-            row.version += 1
-            db.add(Activity(
-                record_id=row.id, actor=payload.actor, action="priority_changed",
-                details=f"Priority changed from {previous} to {payload.priority}",
-            ))
-            changed += 1
-    db.commit()
-    return {"updated": changed, "unchanged": len(rows) - changed, "priority": payload.priority}
-
 
 @app.post("/api/records/bulk-owner")
 def bulk_owner(payload: BulkOwner, db: Session = Depends(get_db)):
