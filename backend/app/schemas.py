@@ -94,3 +94,10 @@ class BulkPriority(BaseModel):
     priority: str = Field(min_length=1, max_length=20)
     actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
 
+
+
+class RecordDuplicate(BaseModel):
+    new_code: str = Field(min_length=2, max_length=40)
+    new_name: Optional[str] = Field(default=None, min_length=2, max_length=180)
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
+
