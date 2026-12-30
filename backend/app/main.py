@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority
 from .domain import ENTITY_TYPES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -63,6 +63,66 @@ def records(entity_type: str|None=None, status: str|None=None, q: str|None=None,
 def add_record(payload: RecordCreate, db: Session=Depends(get_db)):
     try: return serial(create_record(db,payload))
     except ValueError as exc: raise HTTPException(400,str(exc))
+
+@app.post("/api/records/bulk-get")
+def bulk_get_records(record_ids: list[int], db: Session = Depends(get_db)):
+    """Fetch a bounded selection of records in the caller's requested order."""
+    if not record_ids or len(record_ids) > 100:
+        raise HTTPException(400, "Provide between 1 and 100 record IDs")
+    if len(set(record_ids)) != len(record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = {row.id: row for row in db.scalars(select(Record).where(Record.id.in_(record_ids))).all()}
+    missing = [record_id for record_id in record_ids if record_id not in rows]
+    if missing:
+        raise HTTPException(404, {"message": "One or more records were not found", "missing_ids": missing})
+    return [serial(rows[record_id]) for record_id in record_ids]
+
+
+@app.patch("/api/records/bulk-due-date")
+def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
+    """Set or clear the due date on selected records and audit actual changes."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.due_date != payload.due_date:
+            previous = row.due_date or "None"
+            row.due_date = payload.due_date
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="due_date_changed",
+                details=f"Due date changed from {previous} to {payload.due_date or 'None'}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
+
+@app.patch("/api/records/bulk-priority")
+def bulk_priority(payload: BulkPriority, db: Session = Depends(get_db)):
+    """Update priority for selected records with validation and audit events."""
+    if payload.priority not in {"Low", "Normal", "High", "Critical"}:
+        raise HTTPException(400, "Priority must be Low, Normal, High, or Critical")
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.priority != payload.priority:
+            previous = row.priority
+            row.priority = payload.priority
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="priority_changed",
+                details=f"Priority changed from {previous} to {payload.priority}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "priority": payload.priority}
 
 @app.get("/api/records/{record_id}")
 def get_record(record_id:int,db:Session=Depends(get_db)):
@@ -139,6 +199,38 @@ def bulk_archive(record_ids: list[int], db: Session = Depends(get_db)):
         db.add(Activity(record_id=row.id, action="archived", details=f"Bulk archived {row.code}"))
     db.commit()
     return {"archived": len(active_rows), "already_archived": len(rows) - len(active_rows)}
+
+
+@app.get("/api/activity/export.csv")
+def export_activity_csv(
+    actor: str | None = None,
+    action: str | None = None,
+    record_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """Export filtered audit events with spreadsheet formula protection."""
+    stmt = select(Activity)
+    if actor:
+        stmt = stmt.where(Activity.actor.ilike(f"%{actor.strip()}%"))
+    if action:
+        stmt = stmt.where(Activity.action == action.strip())
+    if record_id is not None:
+        stmt = stmt.where(Activity.record_id == record_id)
+    rows = db.scalars(stmt.order_by(Activity.created_at, Activity.id)).all()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["id", "record_id", "actor", "action", "details", "created_at"])
+    for row in rows:
+        writer.writerow([
+            row.id, row.record_id,
+            _safe_csv_cell(row.actor), _safe_csv_cell(row.action),
+            _safe_csv_cell(row.details), row.created_at.isoformat(),
+        ])
+    out.seek(0)
+    return StreamingResponse(
+        iter([out.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=fleetnest-activity.csv"},
+    )
 
 
 @app.get("/api/activity")
@@ -533,6 +625,144 @@ def record_completeness(db: Session = Depends(get_db)):
             }.items()
         )),
         "missing": {field: {"count": len(items), "records": items} for field, items in missing.items()},
+    }
+
+
+@app.get("/api/reports/maintenance-schedule")
+def maintenance_schedule(db: Session = Depends(get_db)):
+    """List active work orders grouped by overdue and upcoming due dates."""
+    from datetime import date, timedelta
+
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "workorders"
+    ).order_by(Record.due_date, Record.id)).all()
+    today = date.today()
+    buckets = {"overdue": [], "due_today": [], "due_soon": [], "scheduled_later": [], "unscheduled": []}
+    for row in rows:
+        if not row.due_date:
+            buckets["unscheduled"].append(row)
+            continue
+        try:
+            due = date.fromisoformat(row.due_date)
+        except ValueError:
+            buckets["unscheduled"].append(row)
+            continue
+        if row.status in ("Completed", "Rejected"):
+            buckets["scheduled_later"].append(row)
+        elif due < today:
+            buckets["overdue"].append(row)
+        elif due == today:
+            buckets["due_today"].append(row)
+        elif due <= today + timedelta(days=14):
+            buckets["due_soon"].append(row)
+        else:
+            buckets["scheduled_later"].append(row)
+    return {
+        "total_workorders": len(rows),
+        "counts": {key: len(value) for key, value in buckets.items()},
+        "items": {key: [serial(row) for row in value] for key, value in buckets.items()},
+    }
+
+
+@app.get("/api/reports/driver-availability")
+def driver_availability_report(db: Session = Depends(get_db)):
+    """Summarize driver records by availability status."""
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "drivers"
+    )).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    unavailable_statuses = {"On Leave", "On Hold", "Blocked", "In Service"}
+    unavailable = sum(count for status, count in counts.items() if status in unavailable_statuses)
+    return {
+        "total_drivers": len(rows),
+        "available": counts.get("Available", 0) + counts.get("Active", 0),
+        "unavailable": unavailable,
+        "by_status": dict(sorted(counts.items())),
+    }
+
+
+@app.get("/api/reports/trip-pipeline")
+def trip_pipeline_report(db: Session = Depends(get_db)):
+    """Summarize active trip records by planning and execution status."""
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "trips"
+    )).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    completed = counts.get("Completed", 0)
+    in_transit = counts.get("In Transit", 0)
+    planned = counts.get("Planned", 0) + counts.get("Scheduled", 0)
+    blocked = counts.get("Blocked", 0)
+    return {
+        "total_trips": len(rows),
+        "planned": planned,
+        "in_transit": in_transit,
+        "completed": completed,
+        "blocked": blocked,
+        "by_status": dict(sorted(counts.items())),
+    }
+
+
+@app.get("/api/reports/fuel-verification")
+def fuel_verification_report(db: Session = Depends(get_db)):
+    """Track recorded, verified, approved, and rejected fuel log records."""
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "fuel_logs"
+    )).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    verified = counts.get("Verified", 0) + counts.get("Approved", 0)
+    pending = counts.get("Recorded", 0) + counts.get("Submitted", 0) + counts.get("In Review", 0)
+    rejected = counts.get("Rejected", 0)
+    return {
+        "total_fuel_logs": len(rows),
+        "verified_or_approved": verified,
+        "pending_verification": pending,
+        "rejected": rejected,
+        "by_status": dict(sorted(counts.items())),
+    }
+
+
+@app.get("/api/reports/entity-overview")
+def entity_overview_report(db: Session = Depends(get_db)):
+    """Compare operational volume and risk indicators across entity types."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    grouped = {}
+    for row in rows:
+        item = grouped.setdefault(row.entity_type, {
+            "entity_type": row.entity_type, "total": 0, "overdue": 0,
+            "completed": 0, "high_priority": 0,
+        })
+        item["total"] += 1
+        item["overdue"] += int(overdue(row))
+        item["completed"] += int(row.status == "Completed")
+        item["high_priority"] += int(row.priority in ("High", "Critical"))
+    return sorted(grouped.values(), key=lambda item: item["entity_type"])
+
+
+@app.get("/api/reports/archived-records")
+def archived_records_report(db: Session = Depends(get_db)):
+    """Summarize archived records by entity and last known workflow status."""
+    rows = db.scalars(select(Record).where(Record.archived == True).order_by(Record.entity_type, Record.status, Record.id)).all()
+    grouped = {}
+    for row in rows:
+        key = (row.entity_type, row.status)
+        grouped[key] = grouped.get(key, 0) + 1
+    return {
+        "total_archived": len(rows),
+        "by_entity": {
+            entity: sum(1 for row in rows if row.entity_type == entity)
+            for entity in sorted({row.entity_type for row in rows})
+        },
+        "by_status": [
+            {"entity_type": entity, "status": status, "count": count}
+            for (entity, status), count in sorted(grouped.items())
+        ],
+        "items": [serial(row) for row in rows],
     }
 
 
