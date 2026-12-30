@@ -639,6 +639,29 @@ def driver_availability_report(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/trip-pipeline")
+def trip_pipeline_report(db: Session = Depends(get_db)):
+    """Summarize active trip records by planning and execution status."""
+    rows = db.scalars(select(Record).where(
+        Record.archived == False, Record.entity_type == "trips"
+    )).all()
+    counts = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    completed = counts.get("Completed", 0)
+    in_transit = counts.get("In Transit", 0)
+    planned = counts.get("Planned", 0) + counts.get("Scheduled", 0)
+    blocked = counts.get("Blocked", 0)
+    return {
+        "total_trips": len(rows),
+        "planned": planned,
+        "in_transit": in_transit,
+        "completed": completed,
+        "blocked": blocked,
+        "by_status": dict(sorted(counts.items())),
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
