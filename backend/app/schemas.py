@@ -37,6 +37,7 @@ class RecordCreate(BaseModel):
 
 class RecordUpdate(BaseModel):
     expected_version: Optional[int] = Field(default=None, ge=1)
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
     name: Optional[str] = Field(default=None, min_length=2, max_length=180)
     category: Optional[str] = None
     owner: Optional[str] = None
