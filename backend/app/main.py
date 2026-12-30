@@ -6,7 +6,7 @@ from sqlalchemy import select, or_, desc
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .models import Record, Activity, Comment, SavedFilter, Notification
-from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate
+from .schemas import RecordCreate, RecordUpdate, Transition, CommentCreate, SavedFilterCreate, BulkStatus, BulkOwner, BulkComment, BulkDueDate, BulkPriority
 from .domain import ENTITY_TYPES, RULES, TRANSITIONS
 from .services import create_record, update_record, transition, overdue
 from .seed import seed
@@ -286,6 +286,31 @@ def bulk_due_date(payload: BulkDueDate, db: Session = Depends(get_db)):
             changed += 1
     db.commit()
     return {"updated": changed, "unchanged": len(rows) - changed, "due_date": payload.due_date}
+
+
+@app.patch("/api/records/bulk-priority")
+def bulk_priority(payload: BulkPriority, db: Session = Depends(get_db)):
+    """Update priority for selected records with validation and audit events."""
+    if payload.priority not in {"Low", "Normal", "High", "Critical"}:
+        raise HTTPException(400, "Priority must be Low, Normal, High, or Critical")
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    changed = 0
+    for row in rows:
+        if row.priority != payload.priority:
+            previous = row.priority
+            row.priority = payload.priority
+            row.version += 1
+            db.add(Activity(
+                record_id=row.id, actor=payload.actor, action="priority_changed",
+                details=f"Priority changed from {previous} to {payload.priority}",
+            ))
+            changed += 1
+    db.commit()
+    return {"updated": changed, "unchanged": len(rows) - changed, "priority": payload.priority}
 
 
 @app.post("/api/records/bulk-owner")
