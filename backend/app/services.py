@@ -12,7 +12,7 @@ def create_record(db: Session, payload):
     if payload.status not in STATUSES:
         raise ValueError(f"Unknown status: {payload.status}")
     validate_priority(payload.priority)
-    if db.scalar(select(Record).where(Record.code == payload.code)):
+    if db.scalar(select(Record).where(Record.code.ilike(payload.code))):
         raise ValueError("Reference code already exists")
     row = Record(**payload.model_dump())
     db.add(row)
