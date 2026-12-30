@@ -697,6 +697,23 @@ def fuel_verification_report(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/entity-overview")
+def entity_overview_report(db: Session = Depends(get_db)):
+    """Compare operational volume and risk indicators across entity types."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    grouped = {}
+    for row in rows:
+        item = grouped.setdefault(row.entity_type, {
+            "entity_type": row.entity_type, "total": 0, "overdue": 0,
+            "completed": 0, "high_priority": 0,
+        })
+        item["total"] += 1
+        item["overdue"] += int(overdue(row))
+        item["completed"] += int(row.status == "Completed")
+        item["high_priority"] += int(row.priority in ("High", "Critical"))
+    return sorted(grouped.values(), key=lambda item: item["entity_type"])
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
