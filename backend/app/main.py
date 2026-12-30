@@ -247,6 +247,28 @@ def restore_record(record_id: int, actor: str = Query("Demo Operator", min_lengt
     return {"success": True, "id": row.id, "archived": row.archived, "version": row.version}
 
 
+@app.post("/api/records/bulk-restore")
+def bulk_restore(record_ids: list[int], actor: str = Query("Demo Operator", min_length=2, max_length=120), db: Session = Depends(get_db)):
+    """Restore selected archived records and audit each actual state change."""
+    if not record_ids or len(record_ids) > 100:
+        raise HTTPException(400, "Provide between 1 and 100 record IDs")
+    if len(set(record_ids)) != len(record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    restored = [row for row in rows if row.archived]
+    for row in restored:
+        row.archived = False
+        row.version += 1
+        db.add(Activity(
+            record_id=row.id, actor=actor.strip(), action="restored",
+            details=f"Bulk restored {row.code}",
+        ))
+    db.commit()
+    return {"restored": len(restored), "already_active": len(rows) - len(restored)}
+
+
 @app.post("/api/records/bulk-archive")
 def bulk_archive(record_ids: list[int], db: Session = Depends(get_db)):
     if not record_ids or len(record_ids) > 100:
