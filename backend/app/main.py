@@ -490,6 +490,23 @@ def notification_unread_count(db: Session = Depends(get_db)):
     return {"unread": len(unread)}
 
 
+@app.get("/api/reports/owner-performance")
+def owner_performance(db: Session = Depends(get_db)):
+    """Compare each owner's active, completed, and overdue record workload."""
+    rows = db.scalars(select(Record).where(Record.archived == False)).all()
+    grouped = {}
+    for row in rows:
+        owner = row.owner.strip() or "Unassigned"
+        item = grouped.setdefault(owner, {"owner": owner, "active": 0, "completed": 0, "overdue": 0, "total": 0})
+        item["total"] += 1
+        if row.status == "Completed":
+            item["completed"] += 1
+        else:
+            item["active"] += 1
+        item["overdue"] += int(overdue(row))
+    return sorted(grouped.values(), key=lambda item: (-item["overdue"], -item["active"], item["owner"].casefold()))
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
