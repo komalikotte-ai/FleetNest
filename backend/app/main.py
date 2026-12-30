@@ -384,6 +384,37 @@ def record_timeline(
     ).all()
     return [{"id":x.id,"actor":x.actor,"action":x.action,"details":x.details,"created_at":x.created_at.isoformat()} for x in rows]
 
+@app.post("/api/records/bulk-status/preview")
+def preview_bulk_status(payload: BulkStatus, db: Session = Depends(get_db)):
+    """Validate a proposed bulk status change without modifying records."""
+    if len(set(payload.record_ids)) != len(payload.record_ids):
+        raise HTTPException(400, "Duplicate record IDs are not allowed")
+    rows = [db.get(Record, record_id) for record_id in payload.record_ids]
+    if any(row is None for row in rows):
+        raise HTTPException(404, "One or more records were not found")
+    from .domain import validate_transition
+    results = []
+    for row in rows:
+        try:
+            validate_transition(row.status, payload.status)
+            results.append({
+                "record_id": row.id, "code": row.code, "current_status": row.status,
+                "target_status": payload.status, "valid": True, "error": None,
+            })
+        except ValueError as exc:
+            results.append({
+                "record_id": row.id, "code": row.code, "current_status": row.status,
+                "target_status": payload.status, "valid": False, "error": str(exc),
+            })
+    return {
+        "valid": all(item["valid"] for item in results),
+        "total": len(results),
+        "valid_count": sum(1 for item in results if item["valid"]),
+        "invalid_count": sum(1 for item in results if not item["valid"]),
+        "items": results,
+    }
+
+
 @app.post("/api/records/bulk-status")
 def bulk_status(payload: BulkStatus, db: Session = Depends(get_db)):
     if len(set(payload.record_ids)) != len(payload.record_ids):
