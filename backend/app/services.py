@@ -30,6 +30,10 @@ def update_record(db: Session, row, payload):
     actor = changes.pop("actor", "Demo Operator").strip()
     if expected_version is not None and row.version != expected_version:
         raise ValueError(f"Record version conflict: expected {expected_version}, current version is {row.version}")
+    changes = {key: value for key, value in changes.items()
+               if value is not None and getattr(row, key) != value}
+    if not changes:
+        return row
     requested_status = changes.get("status")
     requested_priority = changes.get("priority")
     if requested_priority is not None:
@@ -37,10 +41,10 @@ def update_record(db: Session, row, payload):
     if requested_status is not None:
         validate_transition(row.status, requested_status)
     for key, value in changes.items():
-        if value is not None:
-            setattr(row, key, value)
+        setattr(row, key, value)
     row.version += 1
-    audit(db, "updated", f"Updated {row.code}: {", ".join(changes)}", row.id, actor)
+    details = "Updated " + row.code + ": " + ", ".join(changes)
+    audit(db, "updated", details, row.id, actor)
     db.commit()
     db.refresh(row)
     return row
