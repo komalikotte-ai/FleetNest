@@ -224,16 +224,16 @@ def change_status(record_id:int,payload:Transition,db:Session=Depends(get_db)):
     except ValueError as exc: raise HTTPException(409,str(exc))
 
 @app.post("/api/records/{record_id}/archive")
-def archive(record_id:int,db:Session=Depends(get_db)):
+def archive(record_id:int, actor: str = Query("Demo Operator", min_length=2, max_length=120), db:Session=Depends(get_db)):
     row=db.get(Record,record_id)
     if not row: raise HTTPException(404,"Record not found")
     row.archived=True; row.version+=1
-    db.add(Activity(record_id=row.id,action="archived",details=f"Archived {row.code}"))
+    db.add(Activity(record_id=row.id, actor=actor.strip(), action="archived", details=f"Archived {row.code}"))
     db.commit()
     return {"success":True,"id":record_id}
 
 @app.post("/api/records/{record_id}/restore")
-def restore_record(record_id: int, db: Session = Depends(get_db)):
+def restore_record(record_id: int, actor: str = Query("Demo Operator", min_length=2, max_length=120), db: Session = Depends(get_db)):
     row = db.get(Record, record_id)
     if not row:
         raise HTTPException(404, "Record not found")
@@ -241,7 +241,7 @@ def restore_record(record_id: int, db: Session = Depends(get_db)):
         raise HTTPException(409, "Record is not archived")
     row.archived = False
     row.version += 1
-    db.add(Activity(record_id=row.id, action="restored", details=f"Restored {row.code}"))
+    db.add(Activity(record_id=row.id, actor=actor.strip(), action="restored", details=f"Restored {row.code}"))
     db.commit()
     db.refresh(row)
     return {"success": True, "id": row.id, "archived": row.archived, "version": row.version}
