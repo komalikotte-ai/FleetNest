@@ -234,3 +234,42 @@ async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)
         raise HTTPException(400, "CSV must be UTF-8 encoded")
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+
+@app.post("/api/reports/import.csv/preview")
+async def preview_csv_import(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Validate an import file without writing records to the database."""
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(400, "Upload a .csv file")
+    raw = await file.read()
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, "CSV file must be 2 MB or smaller")
+    try:
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    except UnicodeDecodeError:
+        raise HTTPException(400, "CSV must be UTF-8 encoded")
+    required = {"entity_type", "code", "name"}
+    if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+        raise HTTPException(400, "CSV must contain entity_type, code and name columns")
+
+    seen_codes = set()
+    valid_rows, errors = [], []
+    defaults = {
+        "entity_type": "", "code": "", "name": "", "category": "General",
+        "owner": "Unassigned", "status": "Open", "priority": "Normal",
+        "description": "", "due_date": None,
+    }
+    for line, item in enumerate(reader, start=2):
+        try:
+            payload = RecordCreate(**{
+                key: (item.get(key) if item.get(key) not in (None, "") else default)
+                for key, default in defaults.items()
+            })
+            if payload.code in seen_codes or db.scalar(select(Record.id).where(Record.code == payload.code)):
+                raise ValueError("Reference code already exists")
+            seen_codes.add(payload.code)
+            valid_rows.append({"line": line, **payload.model_dump()})
+        except Exception as exc:
+            errors.append({"line": line, "error": str(exc)})
+    return {"valid_count": len(valid_rows), "error_count": len(errors),
+            "valid_rows": valid_rows, "errors": errors}
+
