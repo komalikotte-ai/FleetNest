@@ -95,6 +95,21 @@ def archive(record_id:int,db:Session=Depends(get_db)):
     db.commit()
     return {"success":True,"id":record_id}
 
+@app.post("/api/records/{record_id}/restore")
+def restore_record(record_id: int, db: Session = Depends(get_db)):
+    row = db.get(Record, record_id)
+    if not row:
+        raise HTTPException(404, "Record not found")
+    if not row.archived:
+        raise HTTPException(409, "Record is not archived")
+    row.archived = False
+    row.version += 1
+    db.add(Activity(record_id=row.id, action="restored", details=f"Restored {row.code}"))
+    db.commit()
+    db.refresh(row)
+    return {"success": True, "id": row.id, "archived": row.archived, "version": row.version}
+
+
 @app.get("/api/activity")
 def activity(
     limit: int = Query(50, ge=1, le=200),
@@ -213,6 +228,29 @@ def mark_notification_read(notification_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"success":True}
 
+@app.get("/api/reports/overdue")
+def overdue_report(
+    entity_type: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Return actionable overdue records, ordered by earliest due date."""
+    stmt = select(Record).where(Record.archived == False)
+    if entity_type:
+        if entity_type not in ENTITY_TYPES:
+            raise HTTPException(400, f"Unsupported entity type: {entity_type}")
+        stmt = stmt.where(Record.entity_type == entity_type)
+    candidates = db.scalars(stmt.order_by(Record.due_date, Record.id)).all()
+    late = [row for row in candidates if overdue(row)]
+    return {
+        "total": len(late),
+        "items": [serial(row) for row in late[offset:offset + limit]],
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
@@ -248,3 +286,44 @@ async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)
         raise HTTPException(400, "CSV must be UTF-8 encoded")
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+
+@app.post("/api/reports/import.csv/preview")
+async def preview_csv_import(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Validate an import file without writing records to the database."""
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(400, "Upload a .csv file")
+    raw = await file.read()
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, "CSV file must be 2 MB or smaller")
+    try:
+        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    except UnicodeDecodeError:
+        raise HTTPException(400, "CSV must be UTF-8 encoded")
+    required = {"entity_type", "code", "name"}
+    if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+        raise HTTPException(400, "CSV must contain entity_type, code and name columns")
+
+    seen_codes = set()
+    valid_rows, errors = [], []
+    defaults = {
+        "entity_type": "", "code": "", "name": "", "category": "General",
+        "owner": "Unassigned", "status": "Open", "priority": "Normal",
+        "description": "", "due_date": None,
+    }
+    for line, item in enumerate(reader, start=2):
+        try:
+            payload = RecordCreate(**{
+                key: (item.get(key) if item.get(key) not in (None, "") else default)
+                for key, default in defaults.items()
+            })
+            if payload.entity_type not in ENTITY_TYPES:
+                raise ValueError(f"Unsupported entity type: {payload.entity_type}")
+            if payload.code in seen_codes or db.scalar(select(Record.id).where(Record.code == payload.code)):
+                raise ValueError("Reference code already exists")
+            seen_codes.add(payload.code)
+            valid_rows.append({"line": line, **payload.model_dump()})
+        except Exception as exc:
+            errors.append({"line": line, "error": str(exc)})
+    return {"valid_count": len(valid_rows), "error_count": len(errors),
+            "valid_rows": valid_rows, "errors": errors}
+
