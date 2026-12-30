@@ -155,6 +155,38 @@ def bulk_archive(record_ids: list[int], db: Session = Depends(get_db)):
     return {"archived": len(active_rows), "already_archived": len(rows) - len(active_rows)}
 
 
+@app.get("/api/activity/export.csv")
+def export_activity_csv(
+    actor: str | None = None,
+    action: str | None = None,
+    record_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """Export filtered audit events with spreadsheet formula protection."""
+    stmt = select(Activity)
+    if actor:
+        stmt = stmt.where(Activity.actor.ilike(f"%{actor.strip()}%"))
+    if action:
+        stmt = stmt.where(Activity.action == action.strip())
+    if record_id is not None:
+        stmt = stmt.where(Activity.record_id == record_id)
+    rows = db.scalars(stmt.order_by(Activity.created_at, Activity.id)).all()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["id", "record_id", "actor", "action", "details", "created_at"])
+    for row in rows:
+        writer.writerow([
+            row.id, row.record_id,
+            _safe_csv_cell(row.actor), _safe_csv_cell(row.action),
+            _safe_csv_cell(row.details), row.created_at.isoformat(),
+        ])
+    out.seek(0)
+    return StreamingResponse(
+        iter([out.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=fleetnest-activity.csv"},
+    )
+
+
 @app.get("/api/activity")
 def activity(
     limit: int = Query(50, ge=1, le=200),
