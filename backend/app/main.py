@@ -746,6 +746,28 @@ def entity_overview_report(db: Session = Depends(get_db)):
     return sorted(grouped.values(), key=lambda item: item["entity_type"])
 
 
+@app.get("/api/reports/archived-records")
+def archived_records_report(db: Session = Depends(get_db)):
+    """Summarize archived records by entity and last known workflow status."""
+    rows = db.scalars(select(Record).where(Record.archived == True).order_by(Record.entity_type, Record.status, Record.id)).all()
+    grouped = {}
+    for row in rows:
+        key = (row.entity_type, row.status)
+        grouped[key] = grouped.get(key, 0) + 1
+    return {
+        "total_archived": len(rows),
+        "by_entity": {
+            entity: sum(1 for row in rows if row.entity_type == entity)
+            for entity in sorted({row.entity_type for row in rows})
+        },
+        "by_status": [
+            {"entity_type": entity, "status": status, "count": count}
+            for (entity, status), count in sorted(grouped.items())
+        ],
+        "items": [serial(row) for row in rows],
+    }
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
