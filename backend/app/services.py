@@ -25,6 +25,7 @@ def create_record(db: Session, payload):
 def update_record(db: Session, row, payload):
     changes = payload.model_dump(exclude_unset=True)
     expected_version = changes.pop("expected_version", None)
+    actor = changes.pop("actor", "Demo Operator").strip()
     if expected_version is not None and row.version != expected_version:
         raise ValueError(f"Record version conflict: expected {expected_version}, current version is {row.version}")
     requested_status = changes.get("status")
@@ -37,7 +38,7 @@ def update_record(db: Session, row, payload):
         if value is not None:
             setattr(row, key, value)
     row.version += 1
-    audit(db, "updated", f"Updated {row.code}: {', '.join(changes)}", row.id)
+    .join(changes)}", row.id)', '.join(changes)}", row.id)
     db.commit()
     db.refresh(row)
     return row
