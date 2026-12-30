@@ -29,6 +29,11 @@ class RecordCreate(BaseModel):
 
     _validate_due_date = field_validator("due_date")(validate_due_date)
 
+    @field_validator("entity_type", "code", "name", "category", "owner", "status", "priority", "description", mode="before")
+    @classmethod
+    def trim_record_strings(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class RecordUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=180)
