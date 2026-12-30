@@ -1,4 +1,5 @@
 import csv, io
+from datetime import date, datetime, time
 from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -49,11 +50,17 @@ def dashboard(db: Session = Depends(get_db)):
     return {"total_records":len(rows),"overdue":len(late),"by_status":statuses,"by_type":types,"attention":[{"id":r.id,"code":r.code,"name":r.name,"due_date":r.due_date} for r in late[:10]]}
 
 @app.get("/api/records")
-def records(entity_type: str|None=None, status: str|None=None, q: str|None=None, include_archived: bool=False, limit: int=Query(100,ge=1,le=500), offset: int=Query(0,ge=0), db: Session=Depends(get_db)):
+def records(entity_type: str|None=None, status: str|None=None, q: str|None=None, include_archived: bool=False, created_after: date | None = None, created_before: date | None = None, limit: int=Query(100,ge=1,le=500), offset: int=Query(0,ge=0), db: Session=Depends(get_db)):
     stmt=select(Record)
     if not include_archived: stmt=stmt.where(Record.archived == False)
     if entity_type: stmt=stmt.where(Record.entity_type==entity_type)
     if status: stmt=stmt.where(Record.status==status)
+    if created_after and created_before and created_after > created_before:
+        raise HTTPException(400, "created_after cannot be later than created_before")
+    if created_after:
+        stmt = stmt.where(Record.created_at >= datetime.combine(created_after, time.min))
+    if created_before:
+        stmt = stmt.where(Record.created_at <= datetime.combine(created_before, time.max))
     if q:
         term=f"%{q.strip()}%"
         stmt=stmt.where(or_(Record.name.ilike(term),Record.code.ilike(term),Record.owner.ilike(term),Record.description.ilike(term)))
