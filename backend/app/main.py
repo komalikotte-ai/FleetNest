@@ -115,12 +115,24 @@ def activity(limit:int=Query(50,ge=1,le=200),db:Session=Depends(get_db)):
     rows=db.scalars(select(Activity).order_by(desc(Activity.created_at)).limit(limit)).all()
     return [{"id":r.id,"record_id":r.record_id,"actor":r.actor,"action":r.action,"details":r.details,"created_at":r.created_at.isoformat()} for r in rows]
 
+def _safe_csv_cell(value):
+    """Neutralize spreadsheet formulas in untrusted text before CSV export."""
+    if not isinstance(value, str):
+        return value
+    candidate = value.lstrip(" \t\r\n")
+    if candidate.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
 @app.get("/api/reports/export.csv")
 def export_csv(db:Session=Depends(get_db)):
     rows=db.scalars(select(Record).where(Record.archived==False).order_by(Record.id)).all()
     out=io.StringIO(); writer=csv.writer(out)
     writer.writerow(["id","entity_type","code","name","category","owner","status","priority","due_date","description"])
-    for r in rows: writer.writerow([r.id,r.entity_type,r.code,r.name,r.category,r.owner,r.status,r.priority,r.due_date,r.description])
+    for r in rows:
+        writer.writerow([r.id] + [_safe_csv_cell(value) for value in
+            [r.entity_type,r.code,r.name,r.category,r.owner,r.status,r.priority,r.due_date,r.description]])
     out.seek(0)
     return StreamingResponse(iter([out.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=fleetnest-report.csv"})
 
