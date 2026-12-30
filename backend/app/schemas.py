@@ -17,6 +17,7 @@ def validate_due_date(value: Optional[str]) -> Optional[str]:
 
 
 class RecordCreate(BaseModel):
+    actor: str = Field(default="Demo Operator", min_length=2, max_length=120)
     entity_type: str = Field(min_length=2, max_length=40)
     code: str = Field(min_length=2, max_length=40)
     name: str = Field(min_length=2, max_length=180)
