@@ -946,6 +946,36 @@ def archived_records_report(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/reports/due-soon")
+def due_soon_report(
+    days: int = Query(7, ge=0, le=90),
+    entity_type: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Return non-terminal records due between today and the requested horizon."""
+    from datetime import date, timedelta
+
+    if entity_type and entity_type not in ENTITY_TYPES:
+        raise HTTPException(400, f"Unsupported entity type: {entity_type}")
+    today = date.today()
+    cutoff = today + timedelta(days=days)
+    stmt = select(Record).where(Record.archived == False, Record.due_date.is_not(None))
+    if entity_type:
+        stmt = stmt.where(Record.entity_type == entity_type)
+    rows = db.scalars(stmt.order_by(Record.due_date, Record.id)).all()
+    due = []
+    for row in rows:
+        if row.status in ("Approved", "Completed", "Rejected"):
+            continue
+        try:
+            target = date.fromisoformat(row.due_date)
+        except ValueError:
+            continue
+        if today <= target <= cutoff:
+            due.append(row)
+    return {"days": days, "total": len(due), "items": [serial(row) for row in due]}
+
+
 @app.get("/api/reports/summary")
 def report_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Record).where(Record.archived == False)).all()
