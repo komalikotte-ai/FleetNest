@@ -1,5 +1,20 @@
-from pydantic import BaseModel, Field
+from datetime import date
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
+
+
+def validate_due_date(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("due_date must use the YYYY-MM-DD format and be a valid calendar date") from exc
+    return value
+
 
 class RecordCreate(BaseModel):
     entity_type: str = Field(min_length=2, max_length=40)
@@ -12,6 +27,9 @@ class RecordCreate(BaseModel):
     description: str = ""
     due_date: Optional[str] = None
 
+    _validate_due_date = field_validator("due_date")(validate_due_date)
+
+
 class RecordUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=180)
     category: Optional[str] = None
@@ -20,6 +38,9 @@ class RecordUpdate(BaseModel):
     priority: Optional[str] = None
     description: Optional[str] = None
     due_date: Optional[str] = None
+
+    _validate_due_date = field_validator("due_date")(validate_due_date)
+
 
 class Transition(BaseModel):
     status: str
@@ -31,11 +52,13 @@ class CommentCreate(BaseModel):
     author: str = "Demo Operator"
     body: str = Field(min_length=1, max_length=4000)
 
+
 class SavedFilterCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     entity_type: Optional[str] = None
     status: Optional[str] = None
     query: Optional[str] = None
+
 
 class BulkStatus(BaseModel):
     record_ids: list[int] = Field(min_length=1, max_length=100)
