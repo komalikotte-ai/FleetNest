@@ -49,3 +49,31 @@ def test_invalid_status_transition_is_rejected():
     result=client.post(f"/api/records/{row['id']}/transition",json={"status":"Approved"})
     assert result.status_code==409
     client.close(); app.dependency_overrides.clear(); Base.metadata.drop_all(engine)
+
+
+def test_csv_export_supports_entity_and_status_filters():
+    client, engine = setup_client()
+    client.post("/api/records", json={
+        "entity_type": "vehicles", "code": "CSV-V1", "name": "Vehicle export",
+        "status": "Open",
+    })
+    client.post("/api/records", json={
+        "entity_type": "drivers", "code": "CSV-D1", "name": "Driver export",
+        "status": "Open",
+    })
+    client.post("/api/records", json={
+        "entity_type": "vehicles", "code": "CSV-V2", "name": "Approved vehicle",
+        "status": "In Progress",
+    })
+    response = client.get("/api/reports/export.csv", params={
+        "entity_type": "vehicles", "status": "Open",
+    })
+    assert response.status_code == 200
+    assert "CSV-V1" in response.text
+    assert "CSV-D1" not in response.text
+    assert "CSV-V2" not in response.text
+    invalid = client.get("/api/reports/export.csv", params={"entity_type": "aircraft"})
+    assert invalid.status_code == 400
+    client.close()
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
